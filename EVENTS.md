@@ -1,4 +1,4 @@
-# breadcrumbs: bread event integration
+# crumbs: bread event integration
 
 breadcrumbs is a standalone Wi-Fi state machine: it works exactly the same
 with or without `breadd` running. When breadd *is* present **and** the
