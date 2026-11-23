@@ -57,7 +57,7 @@ that is the documented bread convention, not a breadcrumbs bug.
 |------|------|--------|
 | `set_profile` | `{ "profile": "<name>" }` | Persist `<name>` via the same `state::set_profile` path the CLI uses. Wakes the watch loop immediately so the new profile is classified (and recovered, if down) on the next tick rather than waiting out the current poll interval. Does **not** run `flow::run` on the command thread (that would race the watch loop). Emits `bread.crumbs.set_profile.done`/`.failed`. |
 
-### Not implemented: extra verbs
+## Not implemented
 
 There is no `pin`, `select`, `scan`, `init`, or other command verb. The
 CLI already covers those as synchronous one-shots (`breadcrumbs init`,
