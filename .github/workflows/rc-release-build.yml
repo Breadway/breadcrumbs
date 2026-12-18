@@ -38,7 +38,6 @@ jobs:
       - name: test
         run: bash ci/build.sh cargo test --release --locked
 
-
       - name: stage artifacts
         run: |
           set -euo pipefail
