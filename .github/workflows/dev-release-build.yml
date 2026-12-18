@@ -41,6 +41,17 @@ jobs:
       - name: build
         run: cd src && bash ci/build.sh cargo build --release --target-dir target
 
+      - name: capture debug symbols
+        run: |
+          set -euo pipefail
+          mkdir -p symbols
+          cp src/target/release/breadcrumbs symbols/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: breadcrumbs-dev-symbols
+          path: symbols/
+
       - name: stage artifacts
         run: |
           set -euo pipefail
