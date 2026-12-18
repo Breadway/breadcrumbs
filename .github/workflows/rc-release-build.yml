@@ -38,6 +38,17 @@ jobs:
       - name: test
         run: bash ci/build.sh cargo test --release --locked
 
+      - name: capture debug symbols
+        run: |
+          set -euo pipefail
+          mkdir -p symbols
+          cp target/release/breadcrumbs symbols/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: breadcrumbs-symbols
+          path: symbols/
+
       - name: stage artifacts
         run: |
           set -euo pipefail
