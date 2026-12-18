@@ -1,0 +1,67 @@
+name: check
+
+# GitHub-hosted edition of the former Forgejo check (INFRA-327): same
+# clone, lint and build steps, moved to ubuntu-latest.
+
+# Fast-fail lint/test on short-lived work branches, before it ever reaches
+# main and triggers a dev-track release build.
+#
+# Builds in the same dev mode as dev-release.yml (git.breadway.dev
+# dependencies patched to their own repo's main via bread-ecosystem's
+# scripts/dev-deps.sh, no --locked), so a PR that depends on a
+# just-merged, not-yet-tagged change in bread-ecosystem passes here
+# instead of only being testable after a tag bump. See bread-ecosystem's
+# docs/release-channels.md ("Cross-repo dependency resolution") for the
+# full model. Part of ECO-38.
+on:
+  push:
+    branches: ['feature/**', 'fix/**']
+
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        run: |
+          set -euo pipefail
+          rm -rf src && mkdir src
+          git clone --branch "${GITHUB_REF_NAME}" --depth 1 \
+            "https://github.com/${GITHUB_REPOSITORY}.git" src
+
+
+      - name: clone bread-ecosystem (main)
+        run: |
+          set -euo pipefail
+          ECOSYSTEM_CI_DIR="$(mktemp -d /tmp/bread-ecosystem-check-XXXXXX)"
+          git clone --branch main https://git.breadway.dev/Breadway/bread-ecosystem.git "${ECOSYSTEM_CI_DIR}"
+          echo "ECOSYSTEM_CI_DIR=${ECOSYSTEM_CI_DIR}" >> "$GITHUB_ENV"
+
+      # Fails if any git.breadway.dev dependency in src's Cargo.toml uses
+      # rev/branch/path instead of tag. Cargo.toml itself must always stay
+      # tag-pinned; dev-mode resolution to main happens only at build time,
+      # below, never by editing the manifest.
+      - name: lint git.breadway.dev dependency pins
+        run: bash "${ECOSYSTEM_CI_DIR}/scripts/lint-pins.sh" --root "src"
+
+      - name: resolve dev dependencies to main
+        run: |
+          set -euo pipefail
+          cd "src"
+          bash "${ECOSYSTEM_CI_DIR}/scripts/dev-deps.sh" --root .
+          rm -rf "${ECOSYSTEM_CI_DIR}"
+
+      - name: fmt
+        run: cd "src" && bash ci/build.sh cargo fmt --all -- --check
+
+      - name: clippy
+        run: cd "src" && bash ci/build.sh cargo clippy --all-targets -- -D warnings
+
+      - name: test
+        run: cd "src" && bash ci/build.sh cargo test --release
+
+      # Runs last so no earlier step loses its tree. Removes only this job's
+      # own checkout directory, and only under RUNNER_TEMP.
