@@ -1,39 +1,29 @@
 name: release
 
-# Manual recovery publisher only. Forgejo's .forgejo/workflows/release.yml is
-# the authoritative stable tag publisher (GitHub auto-mirrors from origin).
-# Triggering this on `v*` tags as well made one tag push run two publishers
-# writing the same /srv/breadway-dl path and running `gh release upload
-# --clobber`.
-#
-# A manual dispatch must never publish a branch as a release: the old version
-# derived VERSION from GITHUB_REF_NAME, so dispatching on main published
-# breadcrumbs/main and repointed latest at it. A dispatch is now only accepted
-# with an explicit `version` input naming an existing stable tag (vX.Y.Z).
-# The validate job refuses anything else before the build job is scheduled,
-# and the build job checks that tag out, so the dispatch ref (main, a feature
-# branch, ...) never reaches a build or publish step. Beta and dev stays on
-# their own workflows; this path repoints stable `latest`, so RC tags are
-# refused too.
+# Manual recovery BUILD only (INFRA-327 conversion). Forgejo's
+# .forgejo/workflows/release.yml is the one authoritative stable
+# publisher (it writes /srv/breadway-dl and regenerates the signed
+# index); this workflow must never run on a tag push, publish to
+# the bakery, or create a GitHub Release - the policy tests in
+# tests/release_workflows.rs guard exactly that. It exists so an
+# existing stable tag can be rebuilt on a hosted runner as proof
+# or recovery artifacts. A manual dispatch must name an existing
+# stable tag (vX.Y.Z); the dispatch ref never reaches a build step.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Existing stable release tag to re-publish, for example v2.2.0'
+        description: 'Existing stable release tag to rebuild, for example v2.2.0'
         required: true
         type: string
 
 permissions:
-  contents: write
-
-env:
-  DL_DIR: /srv/breadway-dl
-  ECOSYSTEM_DIR: /home/breadway/Projects/bread-ecosystem
+  contents: read
 
 jobs:
   validate:
     name: validate release tag
-    runs-on: [self-hosted]
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.validate.outputs.version }}
     steps:
@@ -51,17 +41,17 @@ jobs:
             exit 1
           fi
           if ! git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null; then
-            echo "::error::${tag} is not an existing tag in this repository; refusing to publish a version that was never released"
+            echo "::error::${tag} is not an existing tag in this repository; refusing to build a version that was never released"
             exit 1
           fi
           printf 'version=%s\n' "${tag}" >> "$GITHUB_OUTPUT"
 
   build:
     needs: validate
-    # No validated tag, no publish effects. The checkout below pins the same
+    # No validated tag, no build. The checkout below pins the same
     # tag, so nothing in this job can read a branch name as the version.
     if: ${{ needs.validate.outputs.version != '' }}
-    runs-on: [self-hosted]
+    runs-on: ubuntu-latest
     env:
       RELEASE_TAG: ${{ needs.validate.outputs.version }}
     steps:
@@ -69,57 +59,33 @@ jobs:
         with:
           ref: refs/tags/${{ needs.validate.outputs.version }}
 
-      - name: install build deps
-        run: sudo apt-get install -y libnm-dev libdbus-1-dev pkg-config 2>/dev/null || true
-
-      - name: build
-        run: cargo build --release --locked
+      - name: build in the shared CI container
+        env:
+          BREAD_ECOSYSTEM_URL: https://github.com/Breadway/bread-ecosystem.git
+        run: |
+          set -euo pipefail
+          if [ ! -f ci/build.sh ]; then
+            echo "::error::ci/build.sh is missing; bakery builds must go through the shared CI wrapper"
+            exit 1
+          fi
+          bash ci/build.sh cargo build --release --locked --target-dir target
 
       - name: test
-        run: cargo test --release --locked
+        run: bash ci/build.sh cargo test --release --locked
 
-      # Debug symbols for breadbug, keyed by build-id, taken from the
-      # unstripped binary (the strip happens in "prepare artifacts").
-      - name: publish debug symbols
-        run: bash ci/publish-symbols.sh target/release/breadcrumbs
 
-      - name: prepare artifacts
+      - name: stage artifacts
         run: |
           set -euo pipefail
-          version="${RELEASE_TAG#v}"
-          PKG_DIR="${DL_DIR}/breadcrumbs/${version}"
-          mkdir -p "${PKG_DIR}"
-          cp target/release/breadcrumbs "${PKG_DIR}/breadcrumbs-x86_64"
-          strip "${PKG_DIR}/breadcrumbs-x86_64"
-          sha256sum "${PKG_DIR}/breadcrumbs-x86_64" | awk '{print $1}' \
-            > "${PKG_DIR}/breadcrumbs-x86_64.sha256"
-          cp breadcrumbs.example.toml "${PKG_DIR}/"
-          cp bakery.toml "${PKG_DIR}/bakery.toml"
-          ln -sfn "${version}" "${DL_DIR}/breadcrumbs/latest"
+          mkdir -p dist
+          cp "target/release/breadcrumbs" "dist/breadcrumbs-x86_64"
+          strip "dist/breadcrumbs-x86_64"
+          sha256sum "dist/breadcrumbs-x86_64" | awk '{print $1}' > "dist/breadcrumbs-x86_64.sha256"
+          cp breadcrumbs.example.toml dist/
+          cp LICENSE dist/
+          cp bakery.toml dist/
 
-      - name: ensure bread-ecosystem
-        run: |
-          set -euo pipefail
-          if [[ -d "${ECOSYSTEM_DIR}/.git" ]]; then
-            git -C "${ECOSYSTEM_DIR}" pull --ff-only
-          else
-            mkdir -p "$(dirname "${ECOSYSTEM_DIR}")"
-            git clone https://github.com/Breadway/bread-ecosystem.git "${ECOSYSTEM_DIR}"
-          fi
-
-      - name: regenerate index.json
-        run: bash "${ECOSYSTEM_DIR}/scripts/gen-index.sh"
-
-      - name: upload to GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          version="${RELEASE_TAG#v}"
-          PKG_DIR="${DL_DIR}/breadcrumbs/${version}"
-          gh release create "${RELEASE_TAG}" \
-            --title "breadcrumbs v${version}" --generate-notes 2>/dev/null || true
-          gh release upload "${RELEASE_TAG}" \
-            "${PKG_DIR}/breadcrumbs-x86_64" \
-            "${PKG_DIR}/breadcrumbs-x86_64.sha256" \
-            --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: breadcrumbs-recovery-binaries
+          path: dist/
