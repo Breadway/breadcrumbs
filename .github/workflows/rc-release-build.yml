@@ -39,8 +39,6 @@ jobs:
       - name: test
         run: bash ci/build.sh cargo test --release --locked
 
-      - name: publish debug symbols
-        run: bash ci/publish-symbols.sh target/release/breadcrumbs
 
       - name: stage artifacts
         run: |
