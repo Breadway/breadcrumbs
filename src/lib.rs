@@ -9,6 +9,7 @@
 
 pub mod app;
 pub mod bread_events;
+pub mod breadbug;
 pub mod config;
 pub mod dns;
 pub mod flow;
