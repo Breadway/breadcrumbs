@@ -65,6 +65,13 @@ jobs:
           TS="$(date -u +%Y%m%d%H%M%S)"
           echo "VERSION=${MA}.${MI}.$((PA + 1))-dev.${TS}+${SHA}" >> "$GITHUB_ENV"
 
+      # Debug symbols for breadbug, keyed by build-id, taken from the
+      # unstripped binaries (the strip happens in "prepare artifacts").
+      - name: publish debug symbols
+        run: |
+          cd src
+          bash ci/publish-symbols.sh target/release/breadcrumbs
+
       - name: prepare artifacts
         run: |
           set -euo pipefail

@@ -18,8 +18,11 @@ serde_json = "1"
 zbus = "4"
 bread-utils = { git = "https://git.breadway.dev/Breadway/bread-ecosystem", tag = "v0.8.2", features = ["bread-client"] }
 
+# Keep line tables in release builds so breadbug can resolve crash frames to
+# file and line. The shipped binaries are stripped after the symbols are
+# published (see ci/publish-symbols.sh), so users do not download them.
 [profile.release]
 opt-level = "s"
 lto = true
-strip = true
+debug = "line-tables-only"
 panic = "abort"
