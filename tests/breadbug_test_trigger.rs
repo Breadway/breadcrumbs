@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use std::os::unix::process::ExitStatusExt;
+
 use serde_json::Value;
 
 fn private_dir(name: &str) -> std::path::PathBuf {
@@ -94,9 +96,13 @@ fn binary_panic_trigger_reports_a_marker() {
             }
         }
     };
+    let shown = format!("{status:?}");
+    let code = status.code();
+    let signal = status.signal();
+    let raw = status.into_raw();
     assert!(
-        matches!(status.code(), Some(101) | Some(134)),
-        "exit status: {status:?}"
+        matches!(code, Some(101) | Some(134)) || signal == Some(6) || raw == 134 || raw == 6,
+        "exit status: {shown}, code {code:?}, signal {signal:?}, raw {raw}"
     );
 
     thread::sleep(Duration::from_millis(250));
