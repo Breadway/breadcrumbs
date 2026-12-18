@@ -16,7 +16,7 @@ use crate::state;
 pub const APP_ID: &str = "crumbs";
 
 pub fn client() -> BreadClient {
-    BreadClient::connect(APP_ID)
+    BreadClient::connect_without_bug_reporting(APP_ID)
 }
 
 pub fn emit_profile_changed(client: &BreadClient, from: &str, to: &str) {

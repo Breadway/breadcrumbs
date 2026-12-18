@@ -197,6 +197,11 @@ enum ProfileCmd {
 
 /// Parse `argv` and run the requested command. Returns the process exit code.
 pub fn run() -> i32 {
+    crate::breadbug::enable(
+        crate::bread_events::APP_ID,
+        crate::breadbug::normal_options(env!("CARGO_PKG_VERSION")),
+        "BREADCRUMBS_TEST_PANIC_AFTER_TICKS",
+    );
     let cli = Cli::parse();
     match real_main(cli) {
         Ok(c) => c,

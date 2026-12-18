@@ -293,29 +293,36 @@ fn watch_device(tx: &mpsc::Sender<Wake>, watched: &Mutex<HashSet<String>>, path:
 /// link churn or a `set_profile` command arrives. Returns the pending
 /// action, if any.
 fn wait_for_tick(rx: &Receiver<Wake>, dur: Duration) -> Option<Wake> {
-    match rx.recv_timeout(dur) {
-        Ok(first) => {
-            // Drain any burst of churn signals so we don't re-fire
-            // immediately. Preserve the newest queued set_profile action:
-            // when commands arrive in one poll burst, the last request is
-            // the user's current intent.
-            let mut pending = match &first {
-                Wake::SetProfile(_) => Some(first),
-                Wake::LinkChurn => None,
-            };
-            while let Ok(w) = rx.try_recv() {
-                if matches!(&w, Wake::SetProfile(_)) {
-                    pending = Some(w);
-                }
-            }
-            pending
+    let deadline = std::time::Instant::now() + dur;
+    loop {
+        crate::breadbug::tick();
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return None;
         }
-        Err(mpsc::RecvTimeoutError::Timeout) => None,
-        // Monitor thread gone (shouldn't happen: we hold the sender); fall
-        // back to a plain sleep so we don't busy-spin.
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            thread::sleep(dur);
-            None
+        match rx.recv_timeout(left.min(Duration::from_secs(1))) {
+            Ok(first) => {
+                // Drain any burst of churn signals so we don't re-fire
+                // immediately. Preserve the newest queued set_profile action:
+                // when commands arrive in one poll burst, the last request is
+                // the user's current intent.
+                let mut pending = match &first {
+                    Wake::SetProfile(_) => Some(first),
+                    Wake::LinkChurn => None,
+                };
+                while let Ok(w) = rx.try_recv() {
+                    if matches!(&w, Wake::SetProfile(_)) {
+                        pending = Some(w);
+                    }
+                }
+                return pending;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            // Monitor thread gone (shouldn't happen: we hold the sender); keep
+            // ticking until the deadline instead of busy-spinning.
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                thread::sleep(left.min(Duration::from_millis(100)));
+            }
         }
     }
 }
@@ -337,7 +344,7 @@ pub fn run(mut cfg: Config, run_initial: bool) -> i32 {
     // it never touches config/state files itself (that would race this
     // loop's own Config::load/save), so all file access stays on this one
     // thread.
-    let bread = BreadClient::connect(bread_events::APP_ID);
+    let bread = BreadClient::connect_without_bug_reporting(bread_events::APP_ID);
     let wake = tx;
     let _commands =
         bread.subscribe(
