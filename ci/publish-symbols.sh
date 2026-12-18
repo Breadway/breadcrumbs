@@ -2,27 +2,43 @@
 # Publish debug symbols for release binaries to the breadbug symbol store.
 #
 # Delegates to bread-ecosystem's scripts/publish-symbols.sh at the commit
-# pinned in ci/bread-ecosystem.rev (same pinning as ci/build.sh). If the pin
-# predates that script this is a warning, not a failure, so a release is
-# never blocked by the order the two repos' PRs merge in; bump the pin to
-# make the check (a binary without a build-id fails the job) enforced.
+# pinned in ci/bread-ecosystem.rev. The checkout is private to this invocation
+# under BREAD_CI_TMP (default /tmp) from BREAD_ECOSYSTEM_URL, and fails closed
+# if the pinned revision or scripts/publish-symbols.sh cannot be checked out
+# or executed.
 #
 # Usage: ci/publish-symbols.sh <unstripped-binary>...
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REV="$(cat "${ROOT}/ci/bread-ecosystem.rev")"
-CACHE_DIR="/tmp/bread-ecosystem-ci-${REV}"
+ECOSYSTEM_URL="${BREAD_ECOSYSTEM_URL:-https://git.breadway.dev/Breadway/bread-ecosystem.git}"
+TMP_BASE="${BREAD_CI_TMP:-/tmp}"
+WORK="$(mktemp -d "${TMP_BASE%/}/bread-ecosystem-publish-XXXXXX")"
+cleanup() {
+    rm -rf -- "$WORK"
+}
+trap cleanup EXIT
 
-if [ ! -d "$CACHE_DIR" ]; then
-    rm -rf /tmp/bread-ecosystem-ci-*
-    git clone https://git.breadway.dev/Breadway/bread-ecosystem.git "$CACHE_DIR"
-    git -C "$CACHE_DIR" checkout --quiet "$REV"
+if ! git clone --quiet "$ECOSYSTEM_URL" "$WORK"; then
+    echo "::error::publish-symbols: could not clone bread-ecosystem from ${ECOSYSTEM_URL}" >&2
+    exit 1
+fi
+if ! git -C "$WORK" checkout --quiet "$REV"; then
+    echo "::error::publish-symbols: could not check out pinned bread-ecosystem rev ${REV}" >&2
+    exit 1
+fi
+if [ "$(git -C "$WORK" rev-parse HEAD)" != "$REV" ]; then
+    echo "::error::publish-symbols: bread-ecosystem checkout is not at pinned rev ${REV}" >&2
+    exit 1
 fi
 
-if [ ! -x "${CACHE_DIR}/scripts/publish-symbols.sh" ]; then
-    echo "::warning::ci/bread-ecosystem.rev (${REV}) predates scripts/publish-symbols.sh; debug symbols were NOT published. Bump the pin." >&2
-    exit 0
+SCRIPT="${WORK}/scripts/publish-symbols.sh"
+if [ ! -f "$SCRIPT" ] || [ ! -x "$SCRIPT" ]; then
+    echo "::error::publish-symbols: pinned bread-ecosystem rev ${REV} does not provide an executable scripts/publish-symbols.sh" >&2
+    exit 1
 fi
 
-exec bash "${CACHE_DIR}/scripts/publish-symbols.sh" "$@"
+status=0
+bash "$SCRIPT" "$@" || status=$?
+exit "$status"
