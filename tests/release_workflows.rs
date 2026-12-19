@@ -57,7 +57,10 @@ fn github_release_workflow_does_not_trigger_on_tag_push() {
 fn github_release_build_workflow_triggers_on_stable_tags_only() {
     let yml = read(".github/workflows/release-build.yml");
     let on = on_block(&yml);
-    assert!(on.contains("v*"), "release-build must trigger on tags:\n{on}");
+    assert!(
+        on.contains("v*"),
+        "release-build must trigger on tags:\n{on}"
+    );
     assert!(
         on.contains("!v*-rc.*"),
         "rc tags belong to the beta build, not stable:\n{on}"
