@@ -13,7 +13,6 @@ name: release build
 on:
   push:
     tags: ["v*", "!v*-rc.*"]
-    branches: ['fix/infra-327-crumbs-stable']
   workflow_dispatch:
     inputs:
       version:
