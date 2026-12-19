@@ -48,12 +48,23 @@ fn github_release_workflow_does_not_trigger_on_tag_push() {
     );
 }
 
+/// Post-INFRA-327 stable switch: Forgejo's release workflow is gone
+/// and the GitHub release-build workflow is the tag-triggered build
+/// (the hestia bakery publisher is the sole bakery publisher; it
+/// enforces the beta promotion gate before copying stable assets).
+/// The dispatch-only release.yml above stays build-only by design.
 #[test]
-fn forgejo_release_workflow_still_triggers_on_version_tags() {
-    let on = on_block(&read(".forgejo/workflows/release.yml"));
+fn github_release_build_workflow_triggers_on_stable_tags_only() {
+    let yml = read(".github/workflows/release-build.yml");
+    let on = on_block(&yml);
+    assert!(on.contains("v*"), "release-build must trigger on tags:\n{on}");
     assert!(
-        on.contains("v*"),
-        "Forgejo must stay the tag publisher:\n{on}"
+        on.contains("!v*-rc.*"),
+        "rc tags belong to the beta build, not stable:\n{on}"
+    );
+    assert!(
+        yml.contains("startsWith(github.ref, 'refs/tags/')"),
+        "the GitHub Release job must stay tag-gated"
     );
 }
 
