@@ -1,0 +1,82 @@
+name: release build
+
+# GitHub-hosted stable build (INFRA-327 crumbs stable switch):
+# builds locked binaries on stable tags, stages the bakery set
+# plus an unstripped copy, and publishes a GitHub Release. The
+# hestia bakery publisher is now the sole stable publisher: it
+# consumes the release assets, enforces the beta promotion gate,
+# publishes symbols from the unstripped asset to the local store,
+# and regenerates the signed index. The dispatch-only
+# release.yml remains the manual recovery build (CRUMB-49) and
+# never publishes. The feature-branch trigger below is temporary
+# verification scaffolding, removed before merge.
+on:
+  push:
+    tags: ["v*", "!v*-rc.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Label for the workflow artifacts (no tag is created)"
+        required: true
+        default: "manual"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: build in the shared CI container
+        env:
+          BREAD_ECOSYSTEM_URL: https://github.com/Breadway/bread-ecosystem.git
+        run: |
+          set -euo pipefail
+          if [ ! -f ci/build.sh ]; then
+            echo "::error::ci/build.sh is missing; bakery release builds must go through the shared CI wrapper"
+            exit 1
+          fi
+          bash ci/build.sh cargo build --release --locked --target-dir target
+
+      - name: test
+        run: bash ci/build.sh cargo test --release --locked
+
+      - name: stage artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp "target/release/breadcrumbs" "dist/breadcrumbs.unstripped"
+          cp "target/release/breadcrumbs" "dist/breadcrumbs-x86_64"
+          strip "dist/breadcrumbs-x86_64"
+          sha256sum "dist/breadcrumbs-x86_64" | awk '{print $1}' > "dist/breadcrumbs-x86_64.sha256"
+          cp breadcrumbs.example.toml dist/
+          cp LICENSE dist/
+          cp bakery.toml dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: breadcrumbs-binaries
+          path: dist/
+
+  github-release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: breadcrumbs-binaries
+          path: dist
+
+      - name: publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "breadcrumbs ${GITHUB_REF_NAME}" --generate-notes 2>/dev/null || true
+          gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
