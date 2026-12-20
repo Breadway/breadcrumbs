@@ -14,6 +14,8 @@ name: check
 # docs/release-channels.md ("Cross-repo dependency resolution") for the
 # full model. Part of ECO-38.
 on:
+  pull_request:
+    branches: ['main']
   push:
     branches: ['feature/**', 'fix/**']
 
