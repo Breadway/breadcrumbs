@@ -944,33 +944,81 @@ fn scan_list_dedups_by_ssid_keeping_strongest_signal() {
 // ---------------------------------------------------------------------
 
 #[test]
-fn flow_run_prefers_strongest_visible_signal_over_priority_order() {
+fn flow_run_follows_priority_order_over_signal() {
     let _env = EnvSandbox::new();
-    // "Weak" is listed first (higher priority), but "Strong" has the better
-    // signal: signal-aware selection must dial Strong first.
-    let (nm, _dev) = setup_wifi(&[("Weak", 40), ("Strong", 90)]);
+    // The second network has the stronger signal, but the profile lists the
+    // first one first: the list is what the user asked for.
+    let (nm, _dev) = setup_wifi(&[("First", 40), ("Second", 90)]);
 
     let mut cfg = base_config();
-    cfg.networks = vec![net("Weak", Some("pw1")), net("Strong", Some("pw2"))];
+    cfg.networks = vec![net("First", Some("pw1")), net("Second", Some("pw2"))];
     cfg.profiles.insert(
         "home".into(),
         Profile {
-            networks: vec!["Weak".into(), "Strong".into()],
+            networks: vec!["First".into(), "Second".into()],
             ..Default::default()
         },
     );
 
     let outcome = with_runner(healthy_runner(), || flow::run(&mut cfg, "home"));
     match &outcome {
-        flow::Outcome::Connected { ssid, .. } => assert_eq!(ssid, "Strong"),
-        other => panic!("expected Connected to Strong, got {other:?}"),
+        flow::Outcome::Connected { ssid, .. } => assert_eq!(ssid, "First"),
+        other => panic!("expected Connected to First, got {other:?}"),
     }
 
     assert_eq!(
         nm.activated_ssids(),
-        vec!["Strong".to_string()],
-        "the stronger network must be dialed, and only it"
+        vec!["First".to_string()],
+        "only the first listed network must be dialed"
     );
+}
+
+#[test]
+fn flow_run_skips_a_listed_network_with_too_weak_a_signal() {
+    let _env = EnvSandbox::new();
+    // The first listed network is barely visible, so the next one that can
+    // hold a connection is chosen instead.
+    let (nm, _dev) = setup_wifi(&[("Weak", 8), ("Good", 70)]);
+
+    let mut cfg = base_config();
+    cfg.networks = vec![net("Weak", Some("pw1")), net("Good", Some("pw2"))];
+    cfg.profiles.insert(
+        "home".into(),
+        Profile {
+            networks: vec!["Weak".into(), "Good".into()],
+            ..Default::default()
+        },
+    );
+
+    let outcome = with_runner(healthy_runner(), || flow::run(&mut cfg, "home"));
+    match &outcome {
+        flow::Outcome::Connected { ssid, .. } => assert_eq!(ssid, "Good"),
+        other => panic!("expected Connected to Good, got {other:?}"),
+    }
+    assert_eq!(nm.activated_ssids(), vec!["Good".to_string()]);
+}
+
+#[test]
+fn flow_run_tries_a_weak_network_when_nothing_better_is_listed() {
+    let _env = EnvSandbox::new();
+    let (nm, _dev) = setup_wifi(&[("Weak", 8)]);
+
+    let mut cfg = base_config();
+    cfg.networks = vec![net("Weak", Some("pw1")), net("Good", Some("pw2"))];
+    cfg.profiles.insert(
+        "home".into(),
+        Profile {
+            networks: vec!["Weak".into(), "Good".into()],
+            ..Default::default()
+        },
+    );
+
+    let outcome = with_runner(healthy_runner(), || flow::run(&mut cfg, "home"));
+    assert!(
+        matches!(outcome, flow::Outcome::Connected { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(nm.activated_ssids(), vec!["Weak".to_string()]);
 }
 
 #[test]
