@@ -30,16 +30,17 @@ jobs:
       - name: checkout
         run: |
           set -euo pipefail
-          rm -rf src && mkdir src
-          git clone --branch "${GITHUB_REF_NAME}" --depth 1 \
-            "https://github.com/${GITHUB_REPOSITORY}.git" src
+          rm -rf src && git init -q src
+          git -C src fetch -q --depth 1 \
+            "https://github.com/${GITHUB_REPOSITORY}.git" "${GITHUB_REF}"
+          git -C src checkout -q FETCH_HEAD
 
 
       - name: clone bread-ecosystem (main)
         run: |
           set -euo pipefail
           ECOSYSTEM_CI_DIR="$(mktemp -d /tmp/bread-ecosystem-check-XXXXXX)"
-          git clone --branch main https://git.breadway.dev/Breadway/bread-ecosystem.git "${ECOSYSTEM_CI_DIR}"
+          git clone --branch main https://github.com/Breadway/bread-ecosystem.git "${ECOSYSTEM_CI_DIR}"
           echo "ECOSYSTEM_CI_DIR=${ECOSYSTEM_CI_DIR}" >> "$GITHUB_ENV"
 
       # Fails if any git.breadway.dev dependency in src's Cargo.toml uses
