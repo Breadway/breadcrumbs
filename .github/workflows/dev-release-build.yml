@@ -28,7 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           ECOSYSTEM_CI_DIR="$(mktemp -d /tmp/bread-ecosystem-dev-XXXXXX)"
-          git clone --branch main https://git.breadway.dev/Breadway/bread-ecosystem.git "${ECOSYSTEM_CI_DIR}"
+          git clone --branch main https://github.com/Breadway/bread-ecosystem.git "${ECOSYSTEM_CI_DIR}"
           echo "ECOSYSTEM_CI_DIR=${ECOSYSTEM_CI_DIR}" >> "$GITHUB_ENV"
 
       - name: resolve dev dependencies to main
