@@ -376,6 +376,8 @@ pub fn run(mut cfg: Config, run_initial: bool) -> i32 {
             log(&format!(
                 "watch: already healthy on start (profile={profile}); skipping initial flow"
             ));
+        } else if class.iface.as_deref().is_some_and(nm::device_transitioning) {
+            log("watch: activation in progress on start; skipping initial flow");
         } else {
             log(&format!("watch: initial flow for profile={profile}"));
             let _ = flow::run_quiet(&mut cfg, &profile);
