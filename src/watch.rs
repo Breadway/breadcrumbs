@@ -157,6 +157,17 @@ fn down_confirmed(associated: bool, consecutive_down: u32) -> bool {
 }
 
 const DOWN_CONFIRMATIONS: u32 = 2;
+/// Minimum seconds between recovery flows.
+const FLOW_COOLDOWN: f64 = 20.0;
+const MAX_ASSOCIATED_COOLDOWN: f64 = 10.0 * 60.0;
+
+/// Cooldown before the next recovery while still associated. Reconnecting
+/// cannot fix a slow or lossy link, so each attempt that leaves it down
+/// doubles the wait.
+fn associated_cooldown(attempts: u32) -> f64 {
+    (FLOW_COOLDOWN * f64::from(1u32 << attempts.saturating_sub(1).min(5)))
+        .min(MAX_ASSOCIATED_COOLDOWN)
+}
 /// How soon to re-probe after a first unconfirmed failure.
 const CONFIRM_RECHECK: Duration = Duration::from_secs(4);
 
@@ -377,12 +388,13 @@ pub fn run(mut cfg: Config, run_initial: bool) -> i32 {
     let mut prev_ts: Option<&'static str> = None;
     let mut fail_streak: u32 = 0;
     let mut consecutive_down: u32 = 0;
+    // Recovery flows run against a still-associated link since it was last Up.
+    let mut associated_attempts: u32 = 0;
     // Whether "connection lost" has been shown for the current outage, so
     // the notification is sent once, and only once the outage is
     // confirmed.
     let mut notified_down = false;
     let mut last_flow_at: Option<f64> = None;
-    const FLOW_COOLDOWN: f64 = 20.0;
     const RESUME_SLACK: f64 = 60.0;
     const SCHEDULE_GRACE: f64 = 30.0 * 60.0;
     let mut prev_wait = Duration::from_secs(base);
@@ -423,6 +435,7 @@ pub fn run(mut cfg: Config, run_initial: bool) -> i32 {
         if boot_secs() - last_tick_at > prev_wait.as_secs_f64() + RESUME_SLACK {
             log("watch: large gap since last tick (suspend/resume?), forcing recovery check");
             last_flow_at = None;
+            associated_attempts = 0;
         }
 
         // Time-of-day schedule: switch to the scheduled profile when its
@@ -477,6 +490,7 @@ pub fn run(mut cfg: Config, run_initial: bool) -> i32 {
             prev_ssid = None; // a profile switch is a fresh network context
             prev_ts = None;
             last_flow_at = None; // allow immediate recovery on profile change
+            associated_attempts = 0;
         }
 
         let class = classify(&cfg, &profile);
@@ -536,6 +550,7 @@ pub fn run(mut cfg: Config, run_initial: bool) -> i32 {
                 }
                 fail_streak = 0;
                 notified_down = false;
+                associated_attempts = 0;
             }
             Health::NoAdapter => {
                 if transition {
@@ -612,7 +627,20 @@ pub fn run(mut cfg: Config, run_initial: bool) -> i32 {
                     log(&format!(
                         "watch: down ({health:?}) on {ssid:?}, re-checking before recovering"
                     ));
-                } else if recovery_due(last_flow_at, boot_secs(), FLOW_COOLDOWN) {
+                } else if class.iface.as_deref().is_some_and(nm::device_transitioning) {
+                    log("watch: activation in progress, leaving it alone");
+                } else if recovery_due(
+                    last_flow_at,
+                    boot_secs(),
+                    if ssid.is_some() {
+                        associated_cooldown(associated_attempts)
+                    } else {
+                        FLOW_COOLDOWN
+                    },
+                ) {
+                    if ssid.is_some() {
+                        associated_attempts = associated_attempts.saturating_add(1);
+                    }
                     log(&format!(
                         "watch: down ({:?}) profile={profile} ssid={:?}, running flow",
                         health, ssid
@@ -754,6 +782,15 @@ mod tests {
         assert!(recovery_due(Some(100.0), 120.0, 20.0));
         // A zero cooldown is always already-elapsed.
         assert!(recovery_due(Some(100.0), 100.0, 0.0));
+    }
+
+    #[test]
+    fn associated_cooldown_doubles_up_to_the_cap() {
+        assert_eq!(associated_cooldown(0), 20.0);
+        assert_eq!(associated_cooldown(1), 20.0);
+        assert_eq!(associated_cooldown(2), 40.0);
+        assert_eq!(associated_cooldown(4), 160.0);
+        assert_eq!(associated_cooldown(u32::MAX), MAX_ASSOCIATED_COOLDOWN);
     }
 
     #[test]

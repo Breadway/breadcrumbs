@@ -1818,3 +1818,24 @@ fn connectivity_403_with_ping_working_is_online() {
     });
     assert_eq!(verdict, breadcrumbs::status::Connectivity::Online);
 }
+
+#[test]
+fn device_transitioning_only_while_nm_is_changing_the_link() {
+    let _env = EnvSandbox::new();
+    for (state, expected) in [
+        (30, false),
+        (50, true),
+        (100, false),
+        (110, true),
+        (120, false),
+    ] {
+        let nm = fake_nm::shared();
+        nm.reset();
+        nm.add_wifi_device("wlan0", state);
+        assert_eq!(
+            breadcrumbs::nm::device_transitioning("wlan0"),
+            expected,
+            "state {state}"
+        );
+    }
+}
