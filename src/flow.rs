@@ -122,6 +122,12 @@ fn learn_ssid(cfg: &mut Config, profile: &str, ssid: &str) {
     }
 }
 
+/// A listed network whose signal is below this (0 to 100) is tried only after
+/// every listed network that is above it, so a network that is barely in range
+/// does not win over one that can hold a connection. If none is above it, the
+/// weak ones are still tried.
+const MIN_SIGNAL: i32 = 30;
+
 /// Per-SSID failure backoff for hidden networks. A hidden network can't be
 /// seen in a scan, so every recovery run used to dial it blind (up to
 /// `connect_wait` seconds each, interrupting whatever the radio was doing)
@@ -365,18 +371,26 @@ fn run_inner(cfg: &mut Config, profile_name: &str, notify_user: bool) -> Outcome
         nm::rescan(&iface, &scan_targets);
     }
 
-    // Signals are re-read after the Tailscale gate so pass 1 can prefer the
-    // strongest AP among a profile's visible networks.
+    // Signals are re-read after the Tailscale gate so a network that is in
+    // range can be told from one that is barely there.
     let visible_sig = nm::visible_signals(&iface);
 
     // ---- Connect to the priority list ----------------------------------
-    // Pass 1: visible networks, strongest signal first (priority order is
-    // the stable tiebreaker for equal signals).
+    // The order in the profile is the order tried. A network listed further
+    // down is skipped only when its signal is too weak to hold, and one that
+    // is too weak is still tried after the rest.
     let mut visible_candidates: Vec<&NetworkDef> = candidates
         .iter()
         .filter(|d| visible_sig.contains_key(&d.ssid))
         .collect();
-    visible_candidates.sort_by(|a, b| visible_sig.get(&b.ssid).cmp(&visible_sig.get(&a.ssid)));
+    visible_candidates.sort_by_key(|d| {
+        let listed = candidates
+            .iter()
+            .position(|c| c.ssid == d.ssid)
+            .unwrap_or(usize::MAX);
+        let weak = visible_sig.get(&d.ssid).copied().unwrap_or(0) < MIN_SIGNAL;
+        (weak, listed)
+    });
     let mut any_attempted = false;
     for def in &visible_candidates {
         any_attempted = true;

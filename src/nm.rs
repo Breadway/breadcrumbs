@@ -446,6 +446,21 @@ pub fn ipv4_address(iface: &str) -> Option<String> {
         .find_map(|entry| entry.get("address").and_then(|v| value_string(v)))
 }
 
+/// Whether NetworkManager is in the middle of bringing `iface` up or down
+/// (PREPARE..SECONDARIES, or DEACTIVATING): someone's activation is in
+/// flight, and starting another would cancel it.
+pub fn device_transitioning(iface: &str) -> bool {
+    let Some(conn) = connection() else {
+        return false;
+    };
+    let Some(dev) = device_path(&conn, iface) else {
+        return false;
+    };
+    get_all(&conn, dev.as_str(), DEV_IFACE)
+        .and_then(|p| p.get("State").and_then(|v| u32::try_from(v).ok()))
+        .is_some_and(|state| matches!(state, 40..=90 | 110))
+}
+
 fn device_activated(conn: &Connection, dev: &OwnedObjectPath) -> bool {
     proxy(conn, dev.as_str(), DEV_IFACE)
         .map(|p| matches!(p.get_property::<u32>("State"), Ok(s) if s == DEV_STATE_ACTIVATED))
