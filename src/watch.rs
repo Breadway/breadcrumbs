@@ -157,6 +157,19 @@ fn down_confirmed(associated: bool, consecutive_down: u32) -> bool {
 }
 
 const DOWN_CONFIRMATIONS: u32 = 2;
+
+fn probe_only(
+    health: &Health,
+    ssid: Option<&str>,
+    profile: Option<&crate::config::Profile>,
+) -> bool {
+    let (Health::DownNoNet, Some(ssid), Some(profile)) = (health, ssid, profile) else {
+        return false;
+    };
+    profile.include_all_known
+        || profile.networks.iter().any(|name| name == ssid)
+        || profile.bootstrap.as_deref() == Some(ssid)
+}
 /// Minimum seconds between recovery flows.
 const FLOW_COOLDOWN: f64 = 20.0;
 const MAX_ASSOCIATED_COOLDOWN: f64 = 10.0 * 60.0;
@@ -620,7 +633,7 @@ pub fn run(mut cfg: Config, run_initial: bool) -> i32 {
                 if !awaiting_confirmation && !notified_down {
                     notify(
                         "breadcrumbs: connection lost",
-                        &format!("Recovering ({profile})…"),
+                        &format!("Checking connectivity ({profile})…"),
                         Urgency::Normal,
                     );
                     notified_down = true;
@@ -631,6 +644,10 @@ pub fn run(mut cfg: Config, run_initial: bool) -> i32 {
                     ));
                 } else if class.iface.as_deref().is_some_and(nm::device_transitioning) {
                     log("watch: activation in progress, leaving it alone");
+                } else if probe_only(&health, ssid.as_deref(), cfg.profiles.get(&profile)) {
+                    // Classification already probed HTTP and ICMP. Back off the
+                    // next probe without charging a radio attempt to a future drop.
+                    fail_streak = fail_streak.saturating_add(1);
                 } else if recovery_due(
                     last_flow_at,
                     boot_secs(),
@@ -741,6 +758,21 @@ mod tests {
         assert!(matches!(wake, Some(Wake::SetProfile(n)) if n == "home"));
         // The burst was fully drained.
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn probe_failures_leave_candidate_links_alone() {
+        let profile = crate::config::Profile {
+            networks: vec!["Home".into()],
+            bootstrap: Some("Guest".into()),
+            ..Default::default()
+        };
+        let policy = |health, ssid| probe_only(&health, ssid, Some(&profile));
+        assert!(policy(Health::DownNoNet, Some("Home")));
+        assert!(policy(Health::DownNoNet, Some("Guest")));
+        assert!(!policy(Health::DownNoNet, Some("Other")));
+        assert!(!policy(Health::DownNoNet, None));
+        assert!(!policy(Health::DownTailscaleOther, Some("Home")));
     }
 
     #[test]
