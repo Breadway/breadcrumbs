@@ -91,6 +91,11 @@ struct AddOpts {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Report the machine interface version without loading configuration
+    Contract {
+        #[arg(long)]
+        json: bool,
+    },
     /// Show current Wi-Fi / profile / Tailscale status (default)
     Status {
         /// Emit machine-readable JSON
@@ -202,14 +207,43 @@ pub fn run() -> i32 {
         crate::breadbug::normal_options(env!("CARGO_PKG_VERSION")),
         "BREADCRUMBS_TEST_PANIC_AFTER_TICKS",
     );
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error)
+            if error.use_stderr()
+                && std::env::args_os()
+                    .take_while(|s| s != "--")
+                    .any(|s| s == "--json") =>
+        {
+            return emit_result(Err("invalid_input"));
+        }
+        Err(error) => error.exit(),
+    };
+    let legacy_json = matches!(
+        cli.cmd,
+        Some(Cmd::Status { json: true } | Cmd::Detect { json: true, .. })
+    );
     match real_main(cli) {
         Ok(c) => c,
+        Err(_) if legacy_json => emit_result(Err("unavailable")),
         Err(e) => {
             eprintln!("{C_RED}error:{C_RESET} {e}");
             1
         }
     }
+}
+
+/// JSON commands supply a stable code, never raw backend errors or argv.
+fn emit_result(result: Result<serde_json::Value, &'static str>) -> i32 {
+    let (value, exit) = match result {
+        Ok(data) => (serde_json::json!({"version":1,"ok":true,"data":data}), 0),
+        Err(code) => (
+            serde_json::json!({"version":1,"ok":false,"error":{"code":code}}),
+            if code == "invalid_input" { 2 } else { 1 },
+        ),
+    };
+    println!("{value}");
+    exit
 }
 
 fn active_profile(cfg: &Config, override_p: &Option<String>) -> String {
@@ -221,6 +255,15 @@ fn active_profile(cfg: &Config, override_p: &Option<String>) -> String {
 
 fn real_main(cli: Cli) -> Result<i32, String> {
     let cmd = cli.cmd.unwrap_or(Cmd::Status { json: false });
+    if let Cmd::Contract { json } = cmd {
+        if json {
+            return Ok(emit_result(Ok(
+                serde_json::json!({"commands":["contract", "status", "detect"]}),
+            )));
+        }
+        println!("breadcrumbs JSON contract v1");
+        return Ok(0);
+    }
 
     // `cd` doesn't need a parsed config first.
     if let Cmd::Cd { shell } = &cmd {
@@ -247,6 +290,7 @@ fn real_main(cli: Cli) -> Result<i32, String> {
     let mut cfg = Config::load()?;
 
     match cmd {
+        Cmd::Contract { .. } => unreachable!("Contract is handled above"),
         Cmd::Status { json } => cmd_status(&cfg, &cli.profile, json),
         Cmd::Init { wait } => cmd_init(&mut cfg, &cli.profile, wait),
         Cmd::Watch { .. } => unreachable!("Watch is handled above"),

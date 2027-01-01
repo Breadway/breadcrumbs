@@ -2,6 +2,25 @@
 
 A profile-aware Wi-Fi state machine for Linux with Tailscale exit-node management and a self-healing watch daemon.
 
+## CLI JSON contract v1
+
+Run `breadcrumbs contract --json` without a daemon or config. Require version
+1 and check `data.commands` before invoking a command. A missing executable,
+unrecognised probe, invalid reply, unsupported version or absent command means
+the requested interface is unavailable. Do not retry interactively.
+
+New JSON commands write one object to stdout, never prompt and accept secrets
+only on stdin. Never include secrets in output, diagnostics or logs.
+
+* Exit 0: `{"version":1,"ok":true,"data":{"commands":["contract","status","detect"]}}`
+* Exit 2: `{"version":1,"ok":false,"error":{"code":"invalid_input"}}`
+* Exit 1: same failure shape with `not_found`, `auth_failed`, `timeout`,
+  `no_adapter`, `busy`, `not_authorized` or `unavailable`. Treat unknown
+  codes as generic failures and ignore extra fields.
+
+`status --json` and `detect --json` retain their original unwrapped replies
+and exit semantics. Help and version flags request human-readable text.
+
 breadcrumbs sits on top of NetworkManager's **D-Bus API** (`org.freedesktop.NetworkManager` on the system bus; no `nmcli` subprocesses) and manages your Wi-Fi based on **location profiles**. Switch between home, work, school, or any other context with a single command: it handles scanning, connecting, DNS pinning, and Tailscale setup automatically.
 
 ## Features
