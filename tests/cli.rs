@@ -381,6 +381,29 @@ fn forget_removes_network_from_config() {
 }
 
 #[test]
+fn contract_probe_and_usage_errors_are_machine_readable() {
+    let sb = Sandbox::new();
+    let probe = sb.cmd(&["contract", "--json"]);
+    assert!(probe.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+    assert_eq!(v["version"], 1);
+    assert_eq!(v["ok"], true);
+    assert!(v["data"]["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c == "status"));
+    let bad = sb.cmd(&["contract", "--json", "--unexpected=secret"]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(bad.stderr.is_empty());
+    let v: serde_json::Value = serde_json::from_slice(&bad.stdout).unwrap();
+    assert_eq!(
+        v,
+        serde_json::json!({"version":1,"ok":false,"error":{"code":"invalid_input"}})
+    );
+}
+
+#[test]
 fn detect_without_wifi_adapter_errors() {
     let sb = Sandbox::new();
     let o = sb.cmd(&["detect"]);
